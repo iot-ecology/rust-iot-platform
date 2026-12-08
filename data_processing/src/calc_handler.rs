@@ -16,12 +16,10 @@ limitations under the License.
 
 use crate::storage_handler::{ calc_measurement};
 use bson::{Bson, Document};
-use chrono::Utc;
 use common_lib::influxdb_utils::{InfluxDBManager, LocValue};
 use common_lib::models::{AggregationConfig, InfluxQueryConfig};
 use common_lib::mongo_utils::MongoDBManager;
 use common_lib::redis_handler::RedisWrapper;
-use cron::Schedule;
 use futures_util::StreamExt;
 use influxdb2_structmap::value::Value;
 use log::{debug, error, info, trace};
@@ -31,12 +29,11 @@ use serde::{ser::SerializeMap, Deserialize, Deserializer, Serialize, Serializer}
 use serde_json::{from_str, Error};
 use std::collections::HashMap;
 use std::fmt;
-use std::str::FromStr;
 
 use crate::waring_dealy_handler::handler_waring_delay_string;
 use common_lib::config::InfluxConfig;
 use common_lib::redis_pool_utils::RedisOp;
-use common_lib::time_utils::local_to_utc;
+use common_lib::time_utils::{get_next_time, local_to_utc};
 use lapin::options::{BasicAckOptions, BasicConsumeOptions};
 use lapin::types::FieldTable;
 use lapin::{Channel, Connection};
@@ -351,28 +348,9 @@ fn json_str_to_document(json_str: &str) -> Result<Document, Box<dyn std::error::
     }
 }
 
-pub fn get_next_time(cron_expr: &str) -> Option<i64> {
-    // 解析 cron 表达式
-    let schedule = Schedule::from_str(cron_expr).ok()?;
-
-    // 计算下一次执行时间
-    let time = Utc::now();
-
-    let beijing_time = time.with_timezone(&chrono::FixedOffset::east(8 * 3600));
-
-    println!("当前时间: {}", beijing_time);
-    if let Some(next_time) = schedule.after(&time).next() {
-        // 返回时间戳（秒）
-        Some(next_time.timestamp())
-    } else {
-        None
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-    use chrono::{NaiveDateTime, TimeZone, Utc};
     use common_lib::config::{get_config, read_config, read_config_tb};
     use common_lib::init_logger;
     use common_lib::mongo_utils::{get_mongo, init_mongo};
@@ -416,63 +394,6 @@ mod tests {
             mongo_config.collection.clone().unwrap(),
         )
         .await;
-    }
-
-    #[test]
-    fn test_get_next_time() {
-        // 定义一个 cron 表达式 (例如每分钟执行一次)
-        let cron_expr = "0 0/2 * * * ?";
-
-        // 获取当前时间
-        let now = common_lib::time_utils::local_to_utc();
-
-        // 获取下一次执行时间
-        if let Some(next_time) = get_next_time(cron_expr) {
-            let next_time_naive = NaiveDateTime::from_timestamp(next_time, 0);
-            let utc_time = Utc.from_utc_datetime(&next_time_naive);
-
-            // 转换为北京时间（CST，UTC+8）
-            let beijing_time = utc_time.with_timezone(&chrono::FixedOffset::east(8 * 3600));
-
-            println!("当前时间: {}", now);
-            println!("下一次执行时间: {}", beijing_time);
-            println!("下一次执行时间: {}", beijing_time.timestamp());
-        } else {
-            panic!("无法计算下一次执行时间");
-        }
-    }
-
-    #[test]
-    fn test_invalid_cron_expr() {
-        // 测试无效的 cron 表达式
-        let cron_expr = "invalid cron expression";
-
-        // 检查返回值是否为 None
-        assert!(get_next_time(cron_expr).is_none());
-    }
-
-    #[test]
-    fn test_get_next_time_specific_case() {
-        // 测试一个具体的 cron 表达式，假设当前时间是 2024-11-05 12:00:00
-        let cron_expr = "0 0 12 * * *"; // 每天中午12点执行
-
-        // 设定一个固定的时间，模拟当前时间
-        let fixed_now = NaiveDateTime::parse_from_str("2024-11-05 11:59:00", "%Y-%m-%d %H:%M:%S")
-            .expect("时间解析失败");
-        let fixed_now = chrono::DateTime::<Utc>::from_utc(fixed_now, Utc);
-
-        // 获取下一次执行时间
-        if let Some(next_time) = get_next_time(cron_expr) {
-            let next_time_naive = NaiveDateTime::from_timestamp(next_time, 0);
-
-            // 断言下一次执行时间应该是 2024-11-05 12:00:00
-            let expected_next_time =
-                NaiveDateTime::parse_from_str("2024-11-05 12:00:00", "%Y-%m-%d %H:%M:%S")
-                    .expect("时间解析失败");
-            assert_eq!(next_time_naive, expected_next_time);
-        } else {
-            panic!("无法计算下一次执行时间");
-        }
     }
 }
 

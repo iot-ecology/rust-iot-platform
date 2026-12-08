@@ -14,10 +14,10 @@ See the License for the specific language governing permissions and
 limitations under the License.
 */
 
-use std::str::FromStr;
-use chrono::{Local, Utc};
+use chrono::{DateTime, Local, Utc};
 use chrono_tz::Tz;
 use cron::Schedule;
+use std::str::FromStr;
 
 pub fn local_to_utc() -> i64 {
     // 获取当前本地时间
@@ -32,20 +32,64 @@ pub fn local_to_utc() -> i64 {
 
     beijing_time.timestamp()
 }
+
 pub fn get_next_time(cron_expr: &str) -> Option<i64> {
-    // 解析 cron 表达式
+    get_next_time_after(cron_expr, Utc::now())
+}
+
+fn get_next_time_after(cron_expr: &str, reference_time: DateTime<Utc>) -> Option<i64> {
     let schedule = Schedule::from_str(cron_expr).ok()?;
-
-    // 计算下一次执行时间
-    let time = Utc::now();
-
-    let beijing_time = time.with_timezone(&chrono::FixedOffset::east(8 * 3600));
-
+    let beijing_time = reference_time.with_timezone(&chrono::FixedOffset::east(8 * 3600));
     println!("当前时间: {}", beijing_time);
-    if let Some(next_time) = schedule.after(&time).next() {
-        // 返回时间戳（秒）
-        Some(next_time.timestamp())
-    } else {
-        None
+    schedule
+        .after(&reference_time)
+        .next()
+        .map(|next_time| next_time.timestamp())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::get_next_time_after;
+    use chrono::{TimeZone, Utc};
+
+    #[test]
+    fn finds_next_daily_run_in_utc() {
+        let reference = Utc.with_ymd_and_hms(2024, 11, 5, 11, 59, 0).unwrap();
+        let expected = Utc.with_ymd_and_hms(2024, 11, 5, 12, 0, 0).unwrap();
+        assert_eq!(
+            get_next_time_after("0 0 12 * * *", reference),
+            Some(expected.timestamp())
+        );
+    }
+
+    #[test]
+    fn skips_a_run_at_the_reference_time() {
+        let reference = Utc.with_ymd_and_hms(2024, 11, 5, 12, 0, 0).unwrap();
+        let expected = Utc.with_ymd_and_hms(2024, 11, 6, 12, 0, 0).unwrap();
+        assert_eq!(
+            get_next_time_after("0 0 12 * * *", reference),
+            Some(expected.timestamp())
+        );
+    }
+
+    #[test]
+    fn returns_none_for_invalid_expression() {
+        let reference = Utc.with_ymd_and_hms(2024, 11, 5, 11, 59, 0).unwrap();
+        assert_eq!(
+            get_next_time_after("invalid cron expression", reference),
+            None
+        );
+    }
+
+    #[test]
+    fn returns_none_when_schedule_has_ended() {
+        let cron_expr = "0 0 12 1 1 * 2024";
+        let before_last_run = Utc.with_ymd_and_hms(2024, 1, 1, 11, 59, 0).unwrap();
+        let last_run = Utc.with_ymd_and_hms(2024, 1, 1, 12, 0, 0).unwrap();
+        assert_eq!(
+            get_next_time_after(cron_expr, before_last_run),
+            Some(last_run.timestamp())
+        );
+        assert_eq!(get_next_time_after(cron_expr, last_run), None);
     }
 }
